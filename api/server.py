@@ -1,0 +1,86 @@
+from pathlib import Path
+import tempfile
+from flask import Flask, jsonify, request, send_file
+from flask_cors import CORS
+from werkzeug.utils import secure_filename
+
+from excelFiles.excelFileManager import (
+    create_fail_file,
+    extract_products_from_sheet,
+    load_workbook_sheets,
+)
+from printer.printManager import print_labels
+from utils.formater import format_label_data
+
+app = Flask(__name__)
+CORS(app, resources={r"/api/*": {"origins": "*"}})
+
+ALLOWED_EXTENSIONS = {".xls", ".xlsx", ".pdf"}
+
+
+def has_allowed_extension(filename: str) -> bool:
+    return Path(filename).suffix.lower() in ALLOWED_EXTENSIONS
+
+
+def process_uploaded_file(file_path: Path, output_dir: Path) -> Path:
+    suffix = file_path.suffix.lower()
+    if suffix not in {".xls", ".xlsx"}:
+        raise ValueError(f"Unsupported input format for label generation: {suffix}")
+
+    sheets = load_workbook_sheets(file_path)
+    formatted_labels = []
+    failed_items = []
+
+    for sheet_name, df in sheets.items():
+        products = extract_products_from_sheet(df, sheet_name)
+        for item in products:
+            try:
+                formatted_labels.append(format_label_data(item))
+            except Exception as exc:
+                failed_items.append(
+                    {"sheet": sheet_name, "item": item, "error": str(exc)}
+                )
+
+    if failed_items:
+        create_fail_file(failed_items, output_dir=output_dir)
+
+    if not formatted_labels:
+        raise ValueError("No valid labels could be formatted from the uploaded file")
+
+    return print_labels(formatted_labels, output_dir=output_dir)
+
+
+@app.post("/api/generate-labels")
+def generate_labels():
+    if "file" not in request.files:
+        return jsonify({"error": "Missing 'file' field in multipart request"}), 400
+
+    uploaded = request.files["file"]
+    if not uploaded or not uploaded.filename:
+        return jsonify({"error": "No file selected"}), 400
+
+    safe_name = secure_filename(uploaded.filename)
+    if not has_allowed_extension(safe_name):
+        return jsonify({"error": "Unsupported file extension"}), 400
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        input_path = tmp_path / safe_name
+        uploaded.save(input_path)
+
+        try:
+            pdf_path = process_uploaded_file(input_path, output_dir=tmp_path)
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 422
+
+        download_name = f"{Path(safe_name).stem}_labels.pdf"
+        return send_file(
+            pdf_path,
+            mimetype="application/pdf",
+            as_attachment=False,
+            download_name=download_name,
+        )
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=8000, debug=True)
