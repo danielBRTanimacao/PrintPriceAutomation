@@ -19,11 +19,13 @@ def run_automation(excel_file: str | Path) -> Path | None:
             try:
                 formatted_labels.append(format_label_data(item))
             except Exception as exc:
-                failed_items.append({"sheet": sheet_name, "item": item, "error": str(exc)})
+                failed_items.append(
+                    {"sheet": sheet_name, "item": item, "error": str(exc)}
+                )
 
     if failed_items:
         fail_path = create_fail_file(failed_items)
-        print(f"Failed items saved to: {fail_path}")
+        print(f"Failed items saved to: {fail_patg}")
 
     if formatted_labels:
         pdf_path = print_labels(formatted_labels)
