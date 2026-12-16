@@ -1,11 +1,12 @@
 from pathlib import Path
+
 from excelFiles.excelFileManager import (
     create_fail_file,
     extract_products_from_sheet,
     load_workbook_sheets,
 )
-from utils.formater import format_label_data
 from printer.printManager import print_labels
+from utils.formater import format_label_data
 
 
 def run_automation(excel_file: str | Path) -> Path | None:
@@ -22,7 +23,7 @@ def run_automation(excel_file: str | Path) -> Path | None:
                 failed_items.append(
                     {"sheet": sheet_name, "item": item, "error": str(exc)}
                 )
-
+    # lembrar de remover essas falhas elas serao apresentadas na web
     if failed_items:
         fail_path = create_fail_file(failed_items)
         print(f"Failed items saved to: {fail_patg}")
