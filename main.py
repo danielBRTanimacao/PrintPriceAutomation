@@ -23,10 +23,11 @@ def run_automation(excel_file: str | Path) -> Path | None:
                 failed_items.append(
                     {"sheet": sheet_name, "item": item, "error": str(exc)}
                 )
-    # lembrar de remover essas falhas elas serao apresentadas na web
+    # lembrar de remover essas falhas elas serao apresentadas na web devolver arquivos ao user
     if failed_items:
-        fail_path = create_fail_file(failed_items)
-        print(f"Failed items saved to: {fail_patg}")
+        ...
+        # fail_path = create_fail_file(failed_items)
+        # print(f"Failed items saved to: {fail_patg}")
 
     if formatted_labels:
         pdf_path = print_labels(formatted_labels)
