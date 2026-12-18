@@ -1,12 +1,13 @@
+from io import BytesIO
 from pathlib import Path
 import tempfile
+from typing import Any
 
 from flask import Flask, jsonify, request, send_file
 from flask_cors import CORS
 from werkzeug.utils import secure_filename
 
 from excelFiles.excelFileManager import (
-    create_fail_file,
     extract_products_from_sheet,
     load_workbook_sheets,
 )
@@ -23,32 +24,34 @@ def has_allowed_extension(filename: str) -> bool:
     return Path(filename).suffix.lower() in ALLOWED_EXTENSIONS
 
 
-def process_uploaded_file(file_path: Path, output_dir: Path) -> Path:
+def process_uploaded_file(file_path: Path) -> tuple[BytesIO, list[dict[str, Any]]]:
     suffix = file_path.suffix.lower()
     if suffix not in {".xls", ".xlsx"}:
         raise ValueError(f"Unsupported input format for label generation: {suffix}")
 
     sheets = load_workbook_sheets(file_path)
-    formatted_labels = []
-    failed_items = []
+    formatted_labels: list[dict[str, Any]] = []
+    failed_items: list[dict[str, Any]] = []
 
     for sheet_name, df in sheets.items():
         products = extract_products_from_sheet(df, sheet_name)
         for item in products:
             try:
                 formatted_labels.append(format_label_data(item))
-            except Exception as exc:
+            except (ValueError, TypeError) as exc:
                 failed_items.append(
-                    {"sheet": sheet_name, "item": item, "error": str(exc)}
+                    {
+                        "sheet": sheet_name,
+                        "product": str(item.get("product", "")),
+                        "error": str(exc),
+                    }
                 )
-
-    if failed_items:
-        create_fail_file(failed_items, output_dir=output_dir)
 
     if not formatted_labels:
         raise ValueError("No valid labels could be formatted from the uploaded file")
 
-    return print_labels(formatted_labels, output_dir=output_dir)
+    pdf_buffer = print_labels(formatted_labels)
+    return pdf_buffer, failed_items
 
 
 @app.post("/api/generate-labels")
@@ -65,22 +68,23 @@ def generate_labels():
         return jsonify({"error": "Unsupported file extension"}), 400
 
     with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp_path = Path(tmp_dir)
-        input_path = tmp_path / safe_name
+        input_path = Path(tmp_dir) / safe_name
         uploaded.save(input_path)
 
         try:
-            pdf_path = process_uploaded_file(input_path, output_dir=tmp_path)
-        except Exception as exc:
+            pdf_buffer, failed_items = process_uploaded_file(input_path)
+        except (FileNotFoundError, ValueError, TypeError, OSError) as exc:
             return jsonify({"error": str(exc)}), 422
 
         download_name = f"{Path(safe_name).stem}_labels.pdf"
-        return send_file(
-            pdf_path,
+        response = send_file(
+            pdf_buffer,
             mimetype="application/pdf",
             as_attachment=False,
             download_name=download_name,
         )
+        response.headers["X-Failed-Count"] = str(len(failed_items))
+        return response
 
 
 if __name__ == "__main__":
