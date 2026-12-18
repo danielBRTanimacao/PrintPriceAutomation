@@ -4,7 +4,7 @@ import re
 from typing import Any
 
 
-def to_float(value: int | float | str | None) -> float:
+def to_float(value: float | str | None) -> float:
     if value is None or isinstance(value, bool):
         raise TypeError(f"Expected int, float, or str, got {type(value).__name__}")
 
@@ -35,7 +35,7 @@ def to_float(value: int | float | str | None) -> float:
     raise TypeError(f"Expected int, float, or str, got {type(value).__name__}")
 
 
-def format_brl_currency(value: int | float | str, include_symbol: bool = True) -> str:
+def format_brl_currency(value: float | str, include_symbol: bool = True) -> str:
     amount = to_float(value)
     rounded = Decimal(str(amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     sign = "-" if rounded < 0 else ""
@@ -58,8 +58,8 @@ def format_product_title(title: str | None, max_length: int = 45) -> str:
 
 
 def format_installment_option(
-    installments: int | float | str | None,
-    installment_value: int | float | str | None,
+    installments: float | str | None,
+    installment_value: float | str | None,
 ) -> str | None:
     if installments is None or installment_value is None:
         return None
@@ -93,7 +93,9 @@ def format_label_data(record: dict[str, Any]) -> dict[str, Any]:
 
     warranty = record.get("warranty")
     formatted_warranty = (
-        str(warranty).strip() if warranty is not None and str(warranty).strip() else None
+        str(warranty).strip()
+        if warranty is not None and str(warranty).strip()
+        else None
     )
 
     return {

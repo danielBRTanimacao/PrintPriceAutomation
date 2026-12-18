@@ -2,10 +2,13 @@ import csv
 from datetime import datetime, time
 from pathlib import Path
 from typing import Any
+
 import pandas as pd
 
 
-def read_excel_file(file_path: str | Path, sheet_name: str | int | None = 0) -> pd.DataFrame | dict[str, pd.DataFrame]:
+def read_excel_file(
+    file_path: str | Path, sheet_name: str | int | None = 0
+) -> pd.DataFrame | dict[str, pd.DataFrame]:
     path = Path(file_path)
     if not path.exists():
         raise FileNotFoundError(f"Excel file not found: {path}")
@@ -20,7 +23,9 @@ def load_workbook_sheets(file_path: str | Path) -> dict[str, pd.DataFrame]:
         return {sheet: excel.parse(sheet) for sheet in excel.sheet_names}
 
 
-def extract_products_from_sheet(df: pd.DataFrame, sheet_name: str) -> list[dict[str, Any]]:
+def extract_products_from_sheet(
+    df: pd.DataFrame, sheet_name: str
+) -> list[dict[str, Any]]:
     products: list[dict[str, Any]] = []
     campaign_header = str(df.columns[0]).strip()
 
