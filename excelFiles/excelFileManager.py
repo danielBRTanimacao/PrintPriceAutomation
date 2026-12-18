@@ -1,4 +1,3 @@
-import csv
 from datetime import datetime, time
 from pathlib import Path
 from typing import Any
@@ -84,27 +83,3 @@ def extract_products_from_sheet(
         )
 
     return products
-
-
-def create_fail_file(
-    failed_items: list[dict[str, Any]],
-    output_dir: str | Path = "files",
-) -> Path:
-    target_dir = Path(output_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    fail_path = target_dir / f"failed_labels_{timestamp}.csv"
-
-    with fail_path.open("w", newline="", encoding="utf-8") as csv_file:
-        writer = csv.DictWriter(csv_file, fieldnames=["sheet", "error", "item"])
-        writer.writeheader()
-        for entry in failed_items:
-            writer.writerow(
-                {
-                    "sheet": str(entry.get("sheet", "")),
-                    "error": str(entry.get("error", "")),
-                    "item": str(entry.get("item", "")),
-                }
-            )
-
-    return fail_path

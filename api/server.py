@@ -3,16 +3,17 @@ from pathlib import Path
 import tempfile
 from typing import Any
 
-from flask import Flask, jsonify, request, send_file
 from flask_cors import CORS
-from werkzeug.utils import secure_filename
 
 from excelFiles.excelFileManager import (
     extract_products_from_sheet,
     load_workbook_sheets,
 )
+from excelFiles.pdfFileManager import extract_products_from_pdf
+from flask import Flask, jsonify, request, send_file
 from printer.printManager import print_labels
 from utils.formater import format_label_data
+from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
 CORS(app, resources={r"/api/*": {"origins": "*"}})
@@ -26,26 +27,31 @@ def has_allowed_extension(filename: str) -> bool:
 
 def process_uploaded_file(file_path: Path) -> tuple[BytesIO, list[dict[str, Any]]]:
     suffix = file_path.suffix.lower()
-    if suffix not in {".xls", ".xlsx"}:
+    raw_products: list[dict[str, Any]] = []
+
+    if suffix in {".xls", ".xlsx"}:
+        sheets = load_workbook_sheets(file_path)
+        for sheet_name, df in sheets.items():
+            raw_products.extend(extract_products_from_sheet(df, sheet_name))
+    elif suffix == ".pdf":
+        raw_products = extract_products_from_pdf(file_path)
+    else:
         raise ValueError(f"Unsupported input format for label generation: {suffix}")
 
-    sheets = load_workbook_sheets(file_path)
     formatted_labels: list[dict[str, Any]] = []
     failed_items: list[dict[str, Any]] = []
 
-    for sheet_name, df in sheets.items():
-        products = extract_products_from_sheet(df, sheet_name)
-        for item in products:
-            try:
-                formatted_labels.append(format_label_data(item))
-            except (ValueError, TypeError) as exc:
-                failed_items.append(
-                    {
-                        "sheet": sheet_name,
-                        "product": str(item.get("product", "")),
-                        "error": str(exc),
-                    }
-                )
+    for item in raw_products:
+        try:
+            formatted_labels.append(format_label_data(item))
+        except (ValueError, TypeError) as exc:
+            failed_items.append(
+                {
+                    "sheet": str(item.get("sheet", "")),
+                    "product": str(item.get("product", "")),
+                    "error": str(exc),
+                }
+            )
 
     if not formatted_labels:
         raise ValueError("No valid labels could be formatted from the uploaded file")
