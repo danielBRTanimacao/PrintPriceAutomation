@@ -6,20 +6,29 @@ type ProcessStatus = "idle" | "processing" | "ready" | "error";
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>("dark");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [backgroundFile, setBackgroundFile] = useState<File | null>(null);
+  const [backgroundPreviewUrl, setBackgroundPreviewUrl] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [status, setStatus] = useState<ProcessStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string>("");
   const [outputPdfUrl, setOutputPdfUrl] = useState<string | null>(null);
   const [outputFileName, setOutputFileName] = useState<string>("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const bgInputRef = useRef<HTMLInputElement | null>(null);
 
   const isDark = theme === "dark";
 
   const acceptedExtensions = [".xls", ".xlsx", ".pdf"];
+  const acceptedBgExtensions = [".png", ".jpg", ".jpeg"];
 
   const isValidFile = (file: File): boolean => {
     const lowerName = file.name.toLowerCase();
     return acceptedExtensions.some((ext) => lowerName.endsWith(ext));
+  };
+
+  const isValidBgFile = (file: File): boolean => {
+    const lowerName = file.name.toLowerCase();
+    return acceptedBgExtensions.some((ext) => lowerName.endsWith(ext));
   };
 
   const handleFileSelect = (file: File | undefined) => {
@@ -40,6 +49,35 @@ export default function App() {
     setErrorMessage("");
   };
 
+  const handleBackgroundSelect = (file: File | undefined) => {
+    if (!file) return;
+    if (!isValidBgFile(file)) {
+      setStatus("error");
+      setErrorMessage("Unsupported template format. Please upload .png, .jpg, or .jpeg.");
+      return;
+    }
+
+    if (backgroundPreviewUrl) {
+      URL.revokeObjectURL(backgroundPreviewUrl);
+    }
+
+    setBackgroundFile(file);
+    setBackgroundPreviewUrl(URL.createObjectURL(file));
+    setStatus("idle");
+    setErrorMessage("");
+  };
+
+  const handleClearBackground = () => {
+    if (backgroundPreviewUrl) {
+      URL.revokeObjectURL(backgroundPreviewUrl);
+    }
+    setBackgroundFile(null);
+    setBackgroundPreviewUrl(null);
+    if (bgInputRef.current) {
+      bgInputRef.current.value = "";
+    }
+  };
+
   const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setIsDragging(false);
@@ -56,6 +94,9 @@ export default function App() {
     try {
       const formData = new FormData();
       formData.append("file", selectedFile);
+      if (backgroundFile) {
+        formData.append("background", backgroundFile);
+      }
 
       const response = await fetch("http://localhost:8000/api/generate-labels", {
         method: "POST",
@@ -63,6 +104,11 @@ export default function App() {
       });
 
       if (!response.ok) {
+        const contentType = response.headers.get("content-type") || "";
+        if (contentType.includes("application/json")) {
+          const data = await response.json();
+          throw new Error(data.error || "Failed to generate output PDF.");
+        }
         const detail = await response.text();
         throw new Error(detail || "Failed to generate output PDF.");
       }
@@ -196,13 +242,85 @@ export default function App() {
               Drop your spreadsheet or PDF here, or{" "}
               <span className="underline underline-offset-4">browse</span>
             </p>
-            <p
-              className={`mt-1 text-xs ${
-                isDark ? "text-neutral-500" : "text-neutral-500"
-              }`}
-            >
+            <p className="mt-1 text-xs text-neutral-500">
               Supports .xls, .xlsx, and .pdf files
             </p>
+          </div>
+
+          <div
+            className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border px-5 py-4 ${
+              isDark
+                ? "border-neutral-800 bg-neutral-900/60"
+                : "border-neutral-200 bg-white"
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              {backgroundPreviewUrl ? (
+                <img
+                  src={backgroundPreviewUrl}
+                  alt="Label background preview"
+                  className="h-12 w-9 rounded-md border border-neutral-700/40 object-cover"
+                />
+              ) : (
+                <div
+                  className={`flex h-12 w-9 items-center justify-center rounded-md border text-[10px] font-medium ${
+                    isDark
+                      ? "border-neutral-800 bg-neutral-950 text-neutral-500"
+                      : "border-neutral-200 bg-neutral-50 text-neutral-400"
+                  }`}
+                >
+                  A4
+                </div>
+              )}
+              <div className="min-w-0">
+                <p className="text-sm font-medium">
+                  Label background (optional)
+                </p>
+                <p
+                  className={`truncate text-xs ${
+                    isDark ? "text-neutral-400" : "text-neutral-500"
+                  }`}
+                >
+                  {backgroundFile
+                    ? `${backgroundFile.name} (${formatBytes(backgroundFile.size)})`
+                    : "Upload a PNG or JPG exported from CorelDRAW"}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                ref={bgInputRef}
+                type="file"
+                accept=".png,.jpg,.jpeg"
+                onChange={(e) => handleBackgroundSelect(e.target.files?.[0])}
+                className="hidden"
+              />
+              {backgroundFile && (
+                <button
+                  type="button"
+                  onClick={handleClearBackground}
+                  className={`rounded-xl px-3 py-2 text-xs font-medium transition ${
+                    isDark
+                      ? "text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+                      : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900"
+                  }`}
+                >
+                  Remove
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => bgInputRef.current?.click()}
+                className={`rounded-xl border px-3.5 py-2 text-xs font-medium transition ${
+                  isDark
+                    ? "border-neutral-700 text-neutral-200 hover:bg-neutral-800"
+                    : "border-neutral-300 text-neutral-700 hover:bg-neutral-100"
+                }`}
+              >
+                {backgroundFile ? "Change image" : "Choose PNG/JPG"}
+              </button>
+            </div>
           </div>
 
           {selectedFile && (
@@ -331,7 +449,7 @@ export default function App() {
             isDark ? "text-neutral-600" : "text-neutral-400"
           }`}
         >
-          Upload a price sheet (.xls/.xlsx) or PDF to generate printable labels.
+          Upload a price sheet (.xls/.xlsx) or PDF, plus an optional label background image.
         </footer>
       </div>
     </div>
