@@ -3,17 +3,17 @@ from pathlib import Path
 import tempfile
 from typing import Any
 
+from flask import Flask, jsonify, request, send_file
 from flask_cors import CORS
+from werkzeug.utils import secure_filename
 
 from excelFiles.excelFileManager import (
     extract_products_from_sheet,
     load_workbook_sheets,
 )
 from excelFiles.pdfFileManager import extract_products_from_pdf
-from flask import Flask, jsonify, request, send_file
 from printer.printManager import print_labels
 from utils.formater import format_label_data
-from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
 CORS(app, resources={r"/api/*": {"origins": "*"}})
