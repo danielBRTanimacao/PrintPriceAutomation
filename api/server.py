@@ -1,19 +1,19 @@
+import os
 from io import BytesIO
 from pathlib import Path
 import tempfile
 from typing import Any
 
-from flask import Flask, jsonify, request, send_file
 from flask_cors import CORS
-from werkzeug.utils import secure_filename
 
 from excelFiles.excelFileManager import (
     extract_products_from_sheet,
     load_workbook_sheets,
 )
-from excelFiles.pdfFileManager import extract_products_from_pdf
+from flask import Flask, jsonify, request, send_file
 from printer.printManager import print_labels
 from utils.formater import format_label_data
+from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
 CORS(app, resources={r"/api/*": {"origins": "*"}})
@@ -37,8 +37,6 @@ def process_uploaded_file(
         sheets = load_workbook_sheets(file_path)
         for sheet_name, df in sheets.items():
             raw_products.extend(extract_products_from_sheet(df, sheet_name))
-    elif suffix == ".pdf":
-        raw_products = extract_products_from_pdf(file_path)
     else:
         raise ValueError(f"Unsupported input format for label generation: {suffix}")
 
@@ -52,11 +50,13 @@ def process_uploaded_file(
             failed_items.append(
                 {
                     "sheet": str(item.get("sheet", "")),
+                    "row": item.get("row"),
                     "product": str(item.get("product", "")),
-                    "error": str(exc),
+                    "message": str(exc),
                 }
             )
-
+    if failed_items:
+        return None, failed_items
     if not formatted_labels:
         raise ValueError("No valid labels could be formatted from the uploaded file")
 
@@ -106,9 +106,8 @@ def generate_labels():
             as_attachment=False,
             download_name=download_name,
         )
-        response.headers["X-Failed-Count"] = str(len(failed_items))
         return response
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=8000, debug=True)
+    app.run(host="0.0.0.0", port=8000, debug=os.getenv("FLASK_DEBUG") == "1")

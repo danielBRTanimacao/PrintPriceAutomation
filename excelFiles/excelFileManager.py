@@ -72,6 +72,7 @@ def extract_products_from_sheet(
 
         products.append(
             {
+                "row": start_idx + 2,
                 "sheet": sheet_name,
                 "campaign": campaign_header,
                 "product": str(product_name).strip(),

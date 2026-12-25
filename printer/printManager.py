@@ -6,6 +6,16 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
+from reportlab.lib.utils import ImageReader, simpleSplit
+
+
+def fit_title(text, max_width, font="Helvetica-Bold", sizes=(28, 24, 20)):
+    for size in sizes:
+        lines = simpleSplit(text, font, size, max_width)
+        if len(lines) <= 2:
+            return lines, size
+    return simpleSplit(text, font, sizes[-1], max_width), sizes[-1]
+
 
 def _split_currency_parts(value: str) -> tuple[str, str]:
     cleaned = value.replace("R$", "").strip()
@@ -59,9 +69,13 @@ def generate_labels_pdf_bytes(
         )
 
         pdf.setFillColorRGB(0.08, 0.08, 0.08)
-        pdf.setFont("Helvetica-Bold", 24)
         product_text = str(label.get("product", "")).upper()
-        pdf.drawCentredString(page_width / 2, card_top - 36, product_text[:46])
+        lines, size = fit_title(product_text, page_width - 100)
+        pdf.setFont("Helvetica-Bold", size)
+        y = card_top - 36
+        for line in lines:
+            pdf.drawCentredString(page_width / 2, y, line)
+            y -= size + 2
 
         old_price = label.get("old_price")
         if old_price:
