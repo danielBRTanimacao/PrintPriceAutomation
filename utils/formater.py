@@ -48,13 +48,11 @@ def format_brl_currency(value: float | str, include_symbol: bool = True) -> str:
     return formatted
 
 
-def format_product_title(title: str | None, max_length: int = 45) -> str:
+def format_product_title(title: str | None) -> str:
     if title is None or not str(title).strip():
-        raise ValueError("Product title cannot be empty")
+        raise ValueError("Nome do produto vazio")
     normalized = re.sub(r"\s+", " ", str(title).strip())
-    if len(normalized) <= max_length:
-        return normalized
-    return normalized[: max_length - 3].rstrip() + "..."
+    return re.sub(r"\s*-\s*PROMOÇÃO\s*$", "", normalized, flags=re.IGNORECASE)
 
 
 def format_installment_option(

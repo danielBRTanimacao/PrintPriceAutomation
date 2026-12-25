@@ -18,7 +18,7 @@ from utils.formater import format_label_data
 app = Flask(__name__)
 CORS(app, resources={r"/api/*": {"origins": "*"}})
 
-ALLOWED_EXTENSIONS = {".xls", ".xlsx", ".pdf"}
+ALLOWED_EXTENSIONS = {".xls", ".xlsx"}
 ALLOWED_BG_EXTENSIONS = {".png", ".jpg", ".jpeg"}
 
 
