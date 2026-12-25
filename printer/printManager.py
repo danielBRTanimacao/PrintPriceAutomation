@@ -46,12 +46,18 @@ def generate_labels_pdf_bytes(
 
         if bg_reader:
             pdf.drawImage(
-                bg_reader,
-                0,
-                0,
-                width=page_width,
-                height=page_height,
-                mask="auto",
+                bg_reader, 0, 0, width=page_width, height=page_height, mask="auto"
+            )
+        else:
+            pdf.setFillColorRGB(1, 1, 1)
+            pdf.roundRect(
+                28,
+                card_bottom,
+                page_width - 56,
+                card_top - card_bottom,
+                12,
+                stroke=0,
+                fill=1,
             )
 
         card_top = page_height - 195

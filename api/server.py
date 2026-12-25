@@ -1,47 +1,90 @@
 import os
+import tempfile
 from io import BytesIO
 from pathlib import Path
-import tempfile
 from typing import Any
 
+from flask import Flask, jsonify, request, send_file
 from flask_cors import CORS
+from PIL import Image
+from werkzeug.utils import secure_filename
 
 from excelFiles.excelFileManager import (
     extract_products_from_sheet,
     load_workbook_sheets,
 )
-from flask import Flask, jsonify, request, send_file
 from printer.printManager import print_labels
 from utils.formater import format_label_data
-from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
 CORS(app, resources={r"/api/*": {"origins": "*"}})
+app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024
 
 ALLOWED_EXTENSIONS = {".xls", ".xlsx"}
 ALLOWED_BG_EXTENSIONS = {".png", ".jpg", ".jpeg"}
+A4_RATIO = 1.4142
+A4_TOLERANCE = 0.03
+
+
+def error_response(message: str, status: int):
+    return jsonify({"errors": [{"message": message}]}), status
+
+
+@app.errorhandler(413)
+def file_too_large(_exc):
+    return error_response("File too large (max 25 MB)", 413)
 
 
 def has_allowed_extension(filename: str) -> bool:
     return Path(filename).suffix.lower() in ALLOWED_EXTENSIONS
 
 
+def validate_background(path: Path) -> None:
+    try:
+        with Image.open(path) as img:
+            width, height = img.size
+    except OSError as exc:
+        raise ValueError("Background file is not a valid image") from exc
+
+    if abs(height / width - A4_RATIO) > A4_TOLERANCE:
+        raise ValueError(
+            f"Background image ({width}x{height}) is not A4 portrait "
+            "(expected ratio 1:1.414)"
+        )
+
+
 def process_uploaded_file(
     file_path: Path,
     background_image: Path | None = None,
-) -> tuple[BytesIO, list[dict[str, Any]]]:
-    suffix = file_path.suffix.lower()
+) -> tuple[BytesIO | None, list[dict[str, Any]]]:
+    try:
+        sheets = load_workbook_sheets(file_path)
+    except FileNotFoundError:
+        raise
+    except Exception as exc:
+        raise ValueError(
+            "Could not read the spreadsheet. Make sure it is a valid .xls or .xlsx file."
+        ) from exc
+
+    failed_items: list[dict[str, Any]] = []
     raw_products: list[dict[str, Any]] = []
 
-    if suffix in {".xls", ".xlsx"}:
-        sheets = load_workbook_sheets(file_path)
-        for sheet_name, df in sheets.items():
+    for sheet_name, df in sheets.items():
+        if df.empty:
+            continue
+        try:
             raw_products.extend(extract_products_from_sheet(df, sheet_name))
-    else:
-        raise ValueError(f"Unsupported input format for label generation: {suffix}")
+        except (IndexError, KeyError, ValueError, TypeError) as exc:
+            failed_items.append(
+                {
+                    "sheet": str(sheet_name),
+                    "row": None,
+                    "product": "",
+                    "message": f"Could not read this sheet: {exc}",
+                }
+            )
 
     formatted_labels: list[dict[str, Any]] = []
-    failed_items: list[dict[str, Any]] = []
 
     for item in raw_products:
         try:
@@ -55,27 +98,28 @@ def process_uploaded_file(
                     "message": str(exc),
                 }
             )
+
     if failed_items:
         return None, failed_items
     if not formatted_labels:
-        raise ValueError("No valid labels could be formatted from the uploaded file")
+        raise ValueError("No products found in the spreadsheet")
 
     pdf_buffer = print_labels(formatted_labels, background_image=background_image)
-    return pdf_buffer, failed_items
+    return pdf_buffer, []
 
 
 @app.post("/api/generate-labels")
 def generate_labels():
     if "file" not in request.files:
-        return jsonify({"error": "Missing 'file' field in multipart request"}), 400
+        return error_response("Missing 'file' field in multipart request", 400)
 
     uploaded = request.files["file"]
     if not uploaded or not uploaded.filename:
-        return jsonify({"error": "No file selected"}), 400
+        return error_response("No file selected", 400)
 
     safe_name = secure_filename(uploaded.filename)
     if not has_allowed_extension(safe_name):
-        return jsonify({"error": "Unsupported file extension"}), 400
+        return error_response("Unsupported file extension. Use .xls or .xlsx", 400)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir)
@@ -87,26 +131,32 @@ def generate_labels():
         if bg_uploaded and bg_uploaded.filename:
             bg_safe_name = secure_filename(bg_uploaded.filename)
             if Path(bg_safe_name).suffix.lower() not in ALLOWED_BG_EXTENSIONS:
-                return jsonify({"error": "Unsupported background image format"}), 400
-            background_path = tmp_path / bg_safe_name
+                return error_response(
+                    "Unsupported background format. Use .png, .jpg or .jpeg", 400
+                )
+            background_path = tmp_path / f"bg_{bg_safe_name}"
             bg_uploaded.save(background_path)
 
         try:
+            if background_path:
+                validate_background(background_path)
             pdf_buffer, failed_items = process_uploaded_file(
                 input_path,
                 background_image=background_path,
             )
         except (FileNotFoundError, ValueError, TypeError, OSError) as exc:
-            return jsonify({"error": str(exc)}), 422
+            return error_response(str(exc), 422)
+
+        if failed_items:
+            return jsonify({"errors": failed_items}), 422
 
         download_name = f"{Path(safe_name).stem}_labels.pdf"
-        response = send_file(
+        return send_file(
             pdf_buffer,
             mimetype="application/pdf",
             as_attachment=False,
             download_name=download_name,
         )
-        return response
 
 
 if __name__ == "__main__":

@@ -68,8 +68,9 @@ def format_installment_option(
         return None
 
     count = int(count_float)
-    if count <= 0:
+    if count < 2:
         return None
+    return f"1+{count - 1} X {format_brl_currency(value_float, include_symbol=False)}"
     return f"{count}x de {format_brl_currency(value_float)}"
 
 
@@ -95,8 +96,13 @@ def format_label_data(record: dict[str, Any]) -> dict[str, Any]:
         if warranty is not None and str(warranty).strip()
         else None
     )
+    raw_old = record.get("old_price")
+    old_price = None
+    if raw_old is not None and to_float(raw_old) > to_float(raw_cash_price):
+        old_price = format_brl_currency(raw_old, include_symbol=False)
 
     return {
+        "old_price": old_price,
         "sheet": str(record.get("sheet", "")).strip(),
         "campaign": str(record.get("campaign", "")).strip(),
         "product": product_title,

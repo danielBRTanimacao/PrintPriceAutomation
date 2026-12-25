@@ -15,11 +15,26 @@ export default function App() {
   const [outputFileName, setOutputFileName] = useState<string>("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bgInputRef = useRef<HTMLInputElement | null>(null);
+  type LabelError = {
+    sheet?: string;
+    row?: number | null;
+    product?: string;
+    message: string;
+  };
+
+  const [labelErrors, setLabelErrors] = useState<LabelError[]>([]);
 
   const isDark = theme === "dark";
 
   const acceptedExtensions = [".xls", ".xlsx", ".pdf"];
   const acceptedBgExtensions = [".png", ".jpg", ".jpeg"];
+
+  const clearOutput = () => {
+    if (outputPdfUrl) URL.revokeObjectURL(outputPdfUrl);
+      setOutputPdfUrl(null);
+      setOutputFileName("");
+      setLabelErrors([]);
+  };
 
   const isValidFile = (file: File): boolean => {
     const lowerName = file.name.toLowerCase();
@@ -103,16 +118,19 @@ export default function App() {
         body: formData,
       });
 
-      if (!response.ok) {
-        const contentType = response.headers.get("content-type") || "";
-        if (contentType.includes("application/json")) {
-          const data = await response.json();
-          throw new Error(data.error || "Failed to generate output PDF.");
-        }
-        const detail = await response.text();
-        throw new Error(detail || "Failed to generate output PDF.");
-      }
-
+ if (!response.ok) {
+  const contentType = response.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    const data = await response.json();
+    setLabelErrors(
+      data.errors ?? [{ message: data.error ?? "Failed to generate output PDF." }]
+    );
+    setStatus("error");
+    return;
+  }
+  const detail = await response.text();
+  throw new Error(detail || "Failed to generate output PDF.");
+}
       const pdfBlob = await response.blob();
       const blobUrl = URL.createObjectURL(pdfBlob);
       const baseName = selectedFile.name.replace(/\.[^/.]+$/, "");
@@ -370,17 +388,29 @@ export default function App() {
             </div>
           )}
 
-          {status === "error" && errorMessage && (
-            <div
-              className={`rounded-2xl border px-5 py-4 text-xs ${
-                isDark
-                  ? "border-red-900/60 bg-red-950/40 text-red-300"
-                  : "border-red-200 bg-red-50 text-red-700"
-              }`}
-            >
-              {errorMessage}
-            </div>
-          )}
+          {status === "error" && labelErrors.length > 0 && (
+  <div
+    className={`max-h-72 overflow-y-auto rounded-2xl border px-5 py-4 text-xs ${
+      isDark
+        ? "border-red-900/60 bg-red-950/40 text-red-300"
+        : "border-red-200 bg-red-50 text-red-700"
+    }`}
+  >
+    <p className="font-medium">
+      {labelErrors.length} problem(s) found. Fix the spreadsheet and generate again.
+    </p>
+    <ul className="mt-2 space-y-1">
+      {labelErrors.map((e, i) => (
+        <li key={i}>
+          {e.sheet && <span className="font-medium">{e.sheet}</span>}
+          {e.row != null && ` · row ${e.row}`}
+          {e.product && ` · ${e.product}`}
+          {` — ${e.message}`}
+        </li>
+      ))}
+    </ul>
+  </div>
+)}
 
           {status === "ready" && outputPdfUrl && (
             <div
