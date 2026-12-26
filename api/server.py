@@ -35,15 +35,11 @@ def file_too_large(_exc):
     return error_response("File too large (max 25 MB)", 413)
 
 
-def has_allowed_extension(filename: str) -> bool:
-    return Path(filename).suffix.lower() in ALLOWED_EXTENSIONS
-
-
 def validate_background(path: Path) -> None:
     try:
         with Image.open(path) as img:
             width, height = img.size
-    except OSError as exc:
+    except (OSError, Image.DecompressionBombError) as exc:
         raise ValueError("Background file is not a valid image") from exc
 
     if abs(height / width - A4_RATIO) > A4_TOLERANCE:
@@ -110,31 +106,30 @@ def process_uploaded_file(
 
 @app.post("/api/generate-labels")
 def generate_labels():
-    if "file" not in request.files:
+    uploaded = request.files.get("file")
+    if uploaded is None:
         return error_response("Missing 'file' field in multipart request", 400)
-
-    uploaded = request.files["file"]
-    if not uploaded or not uploaded.filename:
+    if not uploaded.filename:
         return error_response("No file selected", 400)
 
-    safe_name = secure_filename(uploaded.filename)
-    if not has_allowed_extension(safe_name):
+    suffix = Path(uploaded.filename).suffix.lower()
+    if suffix not in ALLOWED_EXTENSIONS:
         return error_response("Unsupported file extension. Use .xls or .xlsx", 400)
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir)
-        input_path = tmp_path / safe_name
+        input_path = tmp_path / f"input{suffix}"
         uploaded.save(input_path)
 
         background_path: Path | None = None
         bg_uploaded = request.files.get("background")
         if bg_uploaded and bg_uploaded.filename:
-            bg_safe_name = secure_filename(bg_uploaded.filename)
-            if Path(bg_safe_name).suffix.lower() not in ALLOWED_BG_EXTENSIONS:
+            bg_suffix = Path(bg_uploaded.filename).suffix.lower()
+            if bg_suffix not in ALLOWED_BG_EXTENSIONS:
                 return error_response(
                     "Unsupported background format. Use .png, .jpg or .jpeg", 400
                 )
-            background_path = tmp_path / f"bg_{bg_safe_name}"
+            background_path = tmp_path / f"background{bg_suffix}"
             bg_uploaded.save(background_path)
 
         try:
@@ -150,12 +145,12 @@ def generate_labels():
         if failed_items:
             return jsonify({"errors": failed_items}), 422
 
-        download_name = f"{Path(safe_name).stem}_labels.pdf"
+        stem = secure_filename(Path(uploaded.filename).stem) or "labels"
         return send_file(
             pdf_buffer,
             mimetype="application/pdf",
             as_attachment=False,
-            download_name=download_name,
+            download_name=f"{stem}_labels.pdf",
         )
 
 
