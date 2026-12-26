@@ -1,33 +1,43 @@
-from decimal import Decimal, ROUND_HALF_UP
 import math
 import re
+from decimal import ROUND_HALF_UP, Decimal
+from numbers import Real
 from typing import Any
 
+_NUMERIC_TEXT = re.compile(r"^-?[\d.,]+$")
+_THOUSANDS_ONLY = re.compile(r"^-?\d{1,3}(\.\d{3})+$")
+_PROMOTION_SUFFIX = re.compile(r"\s*-\s*PROMOÇÃO\s*$", re.IGNORECASE)
 
-def to_float(value: float | str | None) -> float:
+
+def to_float(value: Any) -> float:
     if value is None or isinstance(value, bool):
         raise TypeError(f"Expected int, float, or str, got {type(value).__name__}")
 
-    if isinstance(value, (int, float)):
+    if isinstance(value, Real):
         number = float(value)
         if math.isnan(number) or math.isinf(number):
             raise ValueError(f"Invalid numeric value: {value!r}")
         return number
 
     if isinstance(value, str):
-        cleaned = re.sub(r"[^\d,.-]", "", value.strip())
-        if not cleaned or cleaned in {"-", ".", ","}:
+        text = value.replace("R$", "").strip()
+        if not _NUMERIC_TEXT.fullmatch(text):
             raise ValueError(f"Invalid monetary string: {value!r}")
 
-        if "," in cleaned and "." in cleaned:
-            if cleaned.rfind(",") > cleaned.rfind("."):
-                cleaned = cleaned.replace(".", "").replace(",", ".")
+        if "," in text and "." in text:
+            if text.rfind(",") > text.rfind("."):
+                text = text.replace(".", "").replace(",", ".")
             else:
-                cleaned = cleaned.replace(",", "")
-        elif "," in cleaned:
-            cleaned = cleaned.replace(",", ".")
+                text = text.replace(",", "")
+        elif "," in text:
+            text = text.replace(",", ".")
+        elif _THOUSANDS_ONLY.fullmatch(text):
+            text = text.replace(".", "")
 
-        number = float(cleaned)
+        try:
+            number = float(text)
+        except ValueError as exc:
+            raise ValueError(f"Invalid monetary string: {value!r}") from exc
         if math.isnan(number) or math.isinf(number):
             raise ValueError(f"Invalid monetary value: {value!r}")
         return number
@@ -35,60 +45,84 @@ def to_float(value: float | str | None) -> float:
     raise TypeError(f"Expected int, float, or str, got {type(value).__name__}")
 
 
-def format_brl_currency(value: float | str, include_symbol: bool = True) -> str:
+def format_brl_currency(value: Any, include_symbol: bool = True) -> str:
     amount = to_float(value)
     rounded = Decimal(str(amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     sign = "-" if rounded < 0 else ""
-    abs_text = f"{abs(rounded):.2f}"
-    integer_part, decimal_part = abs_text.split(".")
+    integer_part, decimal_part = f"{abs(rounded):.2f}".split(".")
     grouped_int = re.sub(r"(?<=\d)(?=(?:\d{3})+$)", ".", integer_part)
-    formatted = f"{sign}{grouped_int},{decimal_part}"
-    if include_symbol:
-        return f"{sign}R$ {grouped_int},{decimal_part}"
-    return formatted
+    formatted = f"{grouped_int},{decimal_part}"
+    return f"{sign}R$ {formatted}" if include_symbol else f"{sign}{formatted}"
 
 
-def format_product_title(title: str | None) -> str:
+def format_product_title(title: Any) -> str:
     if title is None or not str(title).strip():
-        raise ValueError("Nome do produto vazio")
+        raise ValueError("Product name is empty")
     normalized = re.sub(r"\s+", " ", str(title).strip())
-    return re.sub(r"\s*-\s*PROMOÇÃO\s*$", "", normalized, flags=re.IGNORECASE)
+    cleaned = _PROMOTION_SUFFIX.sub("", normalized).strip()
+    if not cleaned:
+        raise ValueError("Product name is empty")
+    return cleaned
 
 
-def format_installment_option(
-    installments: float | str | None,
-    installment_value: float | str | None,
-) -> str | None:
-    if installments is None or installment_value is None:
+def format_installment_option(count: Any, installment_value: Any) -> str | None:
+    count_number = to_float(count)
+    if not count_number.is_integer():
+        raise ValueError(f"Invalid installment count: {count!r}")
+
+    total_payments = int(count_number)
+    if total_payments < 2:
+        return None
+
+    value = to_float(installment_value)
+    if value <= 0:
+        raise ValueError("Installment value must be greater than zero")
+
+    return (
+        f"1+{total_payments - 1} X {format_brl_currency(value, include_symbol=False)}"
+    )
+
+
+def _format_old_price(raw_old: Any, cash_value: float) -> str | None:
+    if raw_old is None:
         return None
     try:
-        count_float = to_float(installments)
-        value_float = to_float(installment_value)
-    except (TypeError, ValueError):
+        old_value = to_float(raw_old)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid old price: {raw_old!r}") from exc
+    if round(old_value, 2) <= round(cash_value, 2):
         return None
-
-    count = int(count_float)
-    if count < 2:
-        return None
-    return f"1+{count - 1} X {format_brl_currency(value_float, include_symbol=False)}"
-    return f"{count}x de {format_brl_currency(value_float)}"
+    return format_brl_currency(old_value, include_symbol=False)
 
 
 def format_label_data(record: dict[str, Any]) -> dict[str, Any]:
     product_title = format_product_title(record.get("product"))
+
     raw_cash_price = record.get("cash_price")
     if raw_cash_price is None:
-        raise ValueError(f"Missing cash price for product: {product_title}")
+        raise ValueError("Missing cash price")
+    try:
+        cash_value = to_float(raw_cash_price)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid cash price: {raw_cash_price!r}") from exc
+    if cash_value <= 0:
+        raise ValueError("Cash price must be greater than zero")
 
     installment_lines: list[str] = []
     for option in record.get("installments", []):
-        if isinstance(option, dict):
+        if not isinstance(option, dict):
+            continue
+        try:
             line = format_installment_option(
-                option.get("count"),
-                option.get("installment_value"),
+                option.get("count"), option.get("installment_value")
             )
-            if line:
-                installment_lines.append(line)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Invalid installment ({option.get('count')}x): "
+                f"{option.get('installment_value')!r}"
+            ) from exc
+        if line:
+            installment_lines.append(line)
 
     warranty = record.get("warranty")
     formatted_warranty = (
@@ -96,17 +130,13 @@ def format_label_data(record: dict[str, Any]) -> dict[str, Any]:
         if warranty is not None and str(warranty).strip()
         else None
     )
-    raw_old = record.get("old_price")
-    old_price = None
-    if raw_old is not None and to_float(raw_old) > to_float(raw_cash_price):
-        old_price = format_brl_currency(raw_old, include_symbol=False)
 
     return {
-        "old_price": old_price,
         "sheet": str(record.get("sheet", "")).strip(),
         "campaign": str(record.get("campaign", "")).strip(),
         "product": product_title,
-        "cash_price": format_brl_currency(raw_cash_price),
+        "cash_price": format_brl_currency(cash_value),
+        "old_price": _format_old_price(record.get("old_price"), cash_value),
         "installments": installment_lines,
         "warranty": formatted_warranty,
     }
